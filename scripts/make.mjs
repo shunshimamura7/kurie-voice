@@ -3,6 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 
 const SITE = process.env.SITE || 'https://kurie-nova.kurie88nova-bitcoin.workers.dev';
 const PAGES = process.env.PAGES || 'https://shunshimamura7.github.io/kurie-voice';
@@ -26,19 +27,32 @@ try { prev = await getJSON(`${PAGES}/report/latest.json?t=${Date.now()}`); } cat
 if (!FORCE && prev && prev.at === a.at && prev.voice === path.basename(VOICE)) { console.log('同じ回のレポート。作らない:', a.at); out('skip', '1'); process.exit(0); }
 if (process.env.CHECK_ONLY === '1') { console.log('新しい回:', a.at); out('skip', '0'); process.exit(0); }
 
+// Kurie Nova の声と同じ「読みの直し」（kn-voices.js の yomiRules → readFix・サーバーの英語の読み /api/yomi）を通してから読む。画面の文（t）は変えない
+let say = t => t;
+try {
+  const ctx = { console }; ctx.globalThis = ctx; vm.createContext(ctx);
+  vm.runInContext(await (await fetch(`${SITE}/kn-voices.js?t=${Date.now()}`)).text(), ctx);
+  const V = ctx.KN_VOICES;
+  let extra = null; try { extra = (await getJSON(`${SITE}/api/yomi`)).m || null; } catch {}
+  // 大きな数の決まり（6万4300→6万ヨンセン300）は ZEN の崩れ用なので、Irodori には数のまま渡す（印にして戻す）
+  say = t => { const keep = []; let s = String(t).replace(/\d[\d,]*(?:[万億兆千百]\d[\d,]*)+[万億兆]?|\d{1,3}(?:,\d{3})+/g, m => (keep.push(m), `\uE010${keep.length - 1}\uE011`));
+    s = V.yomiRules ? V.yomiRules(s) : s; s = V.readFix ? V.readFix(s) : s; s = V.enRead && extra ? V.enRead(s, extra) : s; return s.replace(/\uE010(\d+)\uE011/g, (m, i) => keep[+i]); };
+  console.log('読みの直しを使う');
+} catch (e) { console.log('読みの直しを読めない（そのまま読む）:', e.message); }
+
 fs.mkdirSync(OUT, { recursive: true });
 const list = [];
 const t0 = Date.now();
 for (const [i, p] of parts.entries()) {
   const wav = `/tmp/p${i}.wav`, mp3 = `${OUT}/${String(i).padStart(2, '0')}-${p.id.replace(/[^\w-]/g, '_')}.mp3`;
-  execFileSync('irodori-cpu', ['say', 'irodori-tts-v5-mf', '--voice', VOICE, '--precision', PRECISION, '--seed', '1', '--text', p.t, '-o', wav], { stdio: 'inherit' });
+  execFileSync('irodori-cpu', ['say', 'irodori-tts-v5-mf', '--voice', VOICE, '--precision', PRECISION, '--seed', '1', '--text', say(p.t), '-o', wav], { stdio: 'inherit' });
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', wav, '-af', 'loudnorm=I=-16:TP=-2:LRA=11', '-ar', '24000', '-ac', '1', '-b:a', '64k', mp3]);
   const dur = +execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', mp3]).toString().trim();
   list.push({ id: p.id, t: p.t, src: `report/${path.basename(mp3)}`, dur: Math.round(dur * 10) / 10 });
 }
 if (process.env.SAMPLE) {
   fs.mkdirSync('site/sample', { recursive: true });
-  execFileSync('irodori-cpu', ['say', 'irodori-tts-v5-mf', '--voice', VOICE, '--precision', PRECISION, '--seed', '1', '--text', process.env.SAMPLE, '-o', '/tmp/s.wav'], { stdio: 'inherit' });
+  execFileSync('irodori-cpu', ['say', 'irodori-tts-v5-mf', '--voice', VOICE, '--precision', PRECISION, '--seed', '1', '--text', say(process.env.SAMPLE), '-o', '/tmp/s.wav'], { stdio: 'inherit' });
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', '/tmp/s.wav', '-af', 'loudnorm=I=-16:TP=-2:LRA=11', '-ar', '24000', '-ac', '1', '-b:a', '64k', 'site/sample/sample.mp3']);
 }
 const man = { at: a.at, voice: path.basename(VOICE), model: 'irodori-tts-v5-mf', precision: PRECISION, made: new Date().toISOString(), sec: Math.round((Date.now() - t0) / 1000), parts: list };
