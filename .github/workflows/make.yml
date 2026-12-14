@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       force: { description: '同じ回でも作り直す', type: boolean, default: false }
+      sample: { description: '試し読みの文（あれば sample/sample.mp3 も作る）', type: string, default: '' }
 permissions:
   contents: read
   pages: write
@@ -16,11 +17,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: { name: github-pages }
+    env:
+      VOICE_KEY: ${{ secrets.VOICE_KEY }}
+      VOICE: ${{ secrets.VOICE_KEY != '' && 'voice/kurie.voice.gguf' || 'none' }}
+      FORCE: ${{ inputs.force && '1' || '0' }}
+      SAMPLE: ${{ inputs.sample }}
     steps:
       - uses: actions/checkout@v4
       - name: 新しい回か確かめる
         id: chk
-        env: { CHECK_ONLY: '1', FORCE: "${{ inputs.force && '1' || '0' }}", VOICE: "${{ secrets.VOICE_KEY != '' && 'voice/kurie.voice.gguf' || 'none' }}" }
+        env: { CHECK_ONLY: '1' }
         run: node scripts/make.mjs
       - name: irodori-cpu を入れる
         if: steps.chk.outputs.skip != '1'
@@ -30,11 +36,9 @@ jobs:
           echo "$HOME/.local/bin" >> $GITHUB_PATH
       - name: 声のファイルを開ける
         if: steps.chk.outputs.skip != '1' && env.VOICE_KEY != ''
-        env: { VOICE_KEY: "${{ secrets.VOICE_KEY }}" }
         run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out voice/kurie.voice.gguf -pass env:VOICE_KEY
       - name: 読み上げる
         if: steps.chk.outputs.skip != '1'
-        env: { FORCE: "${{ inputs.force && '1' || '0' }}", VOICE: "${{ secrets.VOICE_KEY != '' && 'voice/kurie.voice.gguf' || 'none' }}" }
         run: node scripts/make.mjs
       - uses: actions/upload-pages-artifact@v3
         if: steps.chk.outputs.skip != '1'

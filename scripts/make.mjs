@@ -36,6 +36,11 @@ for (const [i, p] of parts.entries()) {
   const dur = +execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', mp3]).toString().trim();
   list.push({ id: p.id, t: p.t, src: `report/${path.basename(mp3)}`, dur: Math.round(dur * 10) / 10 });
 }
+if (process.env.SAMPLE) {
+  fs.mkdirSync('site/sample', { recursive: true });
+  execFileSync('irodori-cpu', ['say', 'irodori-tts-v5-mf', '--voice', VOICE, '--precision', PRECISION, '--seed', '1', '--text', process.env.SAMPLE, '-o', '/tmp/s.wav'], { stdio: 'inherit' });
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', '/tmp/s.wav', '-af', 'loudnorm=I=-16:TP=-2:LRA=11', '-ar', '24000', '-ac', '1', '-b:a', '64k', 'site/sample/sample.mp3']);
+}
 const man = { at: a.at, voice: path.basename(VOICE), model: 'irodori-tts-v5-mf', precision: PRECISION, made: new Date().toISOString(), sec: Math.round((Date.now() - t0) / 1000), parts: list };
 fs.writeFileSync(`${OUT}/latest.json`, JSON.stringify(man, null, 1));
 fs.writeFileSync('site/index.html', '<!doctype html><meta charset="utf-8"><title>kurie-voice</title><p>Kurie Nova の分析レポートの読み上げ音声（<a href="report/latest.json">latest.json</a>）</p>\n');
