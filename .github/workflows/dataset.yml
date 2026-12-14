@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       list: { description: 'train/ の文のリスト名', type: string, default: 'test150' }
-permissions: { contents: read }
+permissions: { contents: write }  # 暗号化した材料をリリースに置くため
 jobs:
   make:
     runs-on: ubuntu-latest
@@ -30,3 +30,8 @@ jobs:
           ls -la dataset-${LIST}.zip.enc && cat out/README.txt
       - uses: actions/upload-artifact@v4
         with: { name: 'dataset-${{ inputs.list }}', path: 'dataset-${{ inputs.list }}.zip.enc', retention-days: 7 }
+      - name: リリースに置く（Colab から取れるように・中身は暗号化済み）
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view dataset-${LIST} >/dev/null 2>&1 || gh release create dataset-${LIST} --title "学習の材料 ${LIST}（暗号化）" --notes "クリエ姉さんの学習用の読み上げ。鍵で暗号化してある。" 
+          gh release upload dataset-${LIST} dataset-${LIST}.zip.enc --clobber
