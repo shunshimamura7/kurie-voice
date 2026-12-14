@@ -1,0 +1,32 @@
+# 学習用の読み上げを作る（手で動かす）。でき上がりは鍵で暗号化して artifact に置く（公開リポジトリなので素のままは置かない）
+name: dataset
+on:
+  workflow_dispatch:
+    inputs:
+      list: { description: 'train/ の文のリスト名', type: string, default: 'test150' }
+permissions: { contents: read }
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      VOICE_KEY: ${{ secrets.VOICE_KEY }}
+      LIST: ${{ inputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: irodori-cpu と ffmpeg を入れる
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg zip >/dev/null
+          curl -fsSL https://raw.githubusercontent.com/nyosegawa/irodori-cpu/main/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+      - name: 声のファイルを開ける
+        run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out voice/kurie.voice.gguf -pass env:VOICE_KEY
+      - name: 読み上げる
+        run: node scripts/dataset.mjs
+      - name: まとめて暗号化する
+        run: |
+          cd out && zip -qr ../dataset.zip wavs metadata.csv README.txt && cd ..
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in dataset.zip -out dataset-${LIST}.zip.enc -pass env:VOICE_KEY
+          ls -la dataset-${LIST}.zip.enc && cat out/README.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: 'dataset-${{ inputs.list }}', path: 'dataset-${{ inputs.list }}.zip.enc', retention-days: 7 }
