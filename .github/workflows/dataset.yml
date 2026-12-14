@@ -1,37 +1,51 @@
-# 学習用の読み上げを作る（手で動かす）。でき上がりは鍵で暗号化して artifact に置く（公開リポジトリなので素のままは置かない）
+# 学習用の読み上げを作る（手で動かす）。6つに分けて同時に作り、まとめて鍵で暗号化してリリースに置く（公開リポジトリなので素のままは置かない）
 name: dataset
 on:
   workflow_dispatch:
     inputs:
       list: { description: 'train/ の文のリスト名', type: string, default: 'test150' }
 permissions: { contents: write }  # 暗号化した材料をリリースに置くため
+env: { SHARDS: '6', LIST: '${{ inputs.list }}' }
 jobs:
   make:
     runs-on: ubuntu-latest
     timeout-minutes: 300
-    env:
-      VOICE_KEY: ${{ secrets.VOICE_KEY }}
-      LIST: ${{ inputs.list }}
+    strategy: { matrix: { shard: [0, 1, 2, 3, 4, 5] } }
+    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', SHARD: '${{ matrix.shard }}' }
     steps:
       - uses: actions/checkout@v4
       - name: irodori-cpu と ffmpeg を入れる
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg zip >/dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
           curl -fsSL https://raw.githubusercontent.com/nyosegawa/irodori-cpu/main/install.sh | sh
           echo "$HOME/.local/bin" >> $GITHUB_PATH
       - name: 声のファイルを開ける
         run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out voice/kurie.voice.gguf -pass env:VOICE_KEY
       - name: 読み上げる
         run: node scripts/dataset.mjs
-      - name: まとめて暗号化する
+      - name: 暗号化する
         run: |
+          tar -C out -cf part.tar wavs meta-${SHARD}.csv
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in part.tar -out part-${SHARD}.tar.enc -pass env:VOICE_KEY
+      - uses: actions/upload-artifact@v4
+        with: { name: 'part-${{ matrix.shard }}', path: 'part-${{ matrix.shard }}.tar.enc', retention-days: 3 }
+  join:
+    needs: make
+    runs-on: ubuntu-latest
+    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'part-*', merge-multiple: true }
+      - name: まとめて暗号化してリリースに置く
+        run: |
+          mkdir -p out
+          for f in part-*.tar.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in $f -pass env:VOICE_KEY | tar -C out -xf -; done
+          cat out/meta-*.csv | grep . | sort > out/metadata.csv && rm out/meta-*.csv
+          N=$(wc -l < out/metadata.csv); S=$(for w in out/wavs/*.wav; do ffprobe -v error -show_entries format=duration -of csv=p=0 "$w"; done | awk '{s+=$1} END {printf "%.1f", s/60}')
+          printf "姉さんの学習用の読み上げ（Irodori-TTS v5-Small-MF・声のもとは本人の同意を得た録音）\n%s文・%s分\n作成 %s\n" "$N" "$S" "$(date -u +%FT%TZ)" > out/README.txt
+          cat out/README.txt
           cd out && zip -qr ../dataset.zip wavs metadata.csv README.txt && cd ..
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in dataset.zip -out dataset-${LIST}.zip.enc -pass env:VOICE_KEY
-          ls -la dataset-${LIST}.zip.enc && cat out/README.txt
-      - uses: actions/upload-artifact@v4
-        with: { name: 'dataset-${{ inputs.list }}', path: 'dataset-${{ inputs.list }}.zip.enc', retention-days: 7 }
-      - name: リリースに置く（Colab から取れるように・中身は暗号化済み）
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          gh release view dataset-${LIST} >/dev/null 2>&1 || gh release create dataset-${LIST} --title "学習の材料 ${LIST}（暗号化）" --notes "クリエ姉さんの学習用の読み上げ。鍵で暗号化してある。" 
+          gh release view dataset-${LIST} >/dev/null 2>&1 || gh release create dataset-${LIST} --title "学習の材料 ${LIST}（暗号化）" --notes "姉さんの学習用の読み上げ。鍵で暗号化してある。"
           gh release upload dataset-${LIST} dataset-${LIST}.zip.enc --clobber
