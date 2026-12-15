@@ -2,7 +2,7 @@
 name: make
 on:
   schedule:
-    - cron: '8,38* * * *'   # 毎時7分と37分。レポートが同じ回なら最初の確かめだけで終わる
+    - cron: '8,38 *  * * *'   # 毎時7分と37分。レポートが同じ回なら最初の確かめだけで終わる
   workflow_dispatch:
     inputs:
       force: { description: '同じ回でも作り直す', type: boolean, default: false }
