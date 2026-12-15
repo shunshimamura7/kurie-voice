@@ -1,0 +1,84 @@
+# 姉さんの軽い声（piper-plus）を GitHub の機械の CPU で学習する。公開リポジトリなので Actions はタダ。
+# 1回は最大5時間ほど回し、途中経過（暗号化）をリリース train-ckpt に置く。目標の回りまで自分で次の回を呼ぶ。
+name: train
+on:
+  workflow_dispatch:
+    inputs:
+      target: { description: '目標の回り（epoch）', type: string, default: '300' }
+      minutes: { description: '1回で学習に使う分（最大300）', type: string, default: '290' }
+      every: { description: '途中経過を残す間隔（回り）', type: string, default: '5' }
+      chain: { description: '目標まで自分で次の回を呼ぶ', type: boolean, default: true }
+permissions: { contents: write, actions: write }
+concurrency: { group: train, cancel-in-progress: false }
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      VOICE_KEY: ${{ secrets.VOICE_KEY }}
+      GH_TOKEN: ${{ github.token }}
+      PP: /home/runner/pp
+      WORK: /home/runner/work-nee
+      LJ: /home/runner/lj
+      OUT: /home/runner/out-nee
+    steps:
+      - uses: actions/checkout@v4
+      - name: 道具を入れる（piper-plus v2.0.0）
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends build-essential ffmpeg >/dev/null
+          pip install -q uv
+          git clone -q --branch v2.0.0 --depth 1 https://github.com/ayutaz/piper-plus.git $PP
+          cd $PP && uv sync --extra train -q && uv pip install -q huggingface_hub && uv run bash src/python/build_monotonic_align.sh
+          nproc; free -g
+      - name: 学習の材料を開ける
+        run: |
+          gh release download dataset-test150 -p 'dataset-test150.zip.enc' -O /tmp/ds.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in /tmp/ds.enc -out /tmp/ds.zip -pass env:VOICE_KEY
+          mkdir -p $LJ && unzip -q /tmp/ds.zip -d $LJ && ls $LJ/wavs | wc -l
+      - name: 準備（前処理・土台の取得）
+        run: cd $PP && uv run python $GITHUB_WORKSPACE/train/prep.py
+      - name: 続きの途中経過を取ってくる
+        run: |
+          DONE=0; RESUME="--resume-from-multispeaker-checkpoint $BASE_CKPT"
+          if gh release download train-ckpt -p 'last.ckpt.enc' -p 'epoch.txt' -D /tmp/prev 2>/dev/null; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in /tmp/prev/last.ckpt.enc -out /tmp/prev/last.ckpt -pass env:VOICE_KEY
+            DONE=$(cat /tmp/prev/epoch.txt); RESUME="--resume_from_checkpoint /tmp/prev/last.ckpt"
+          fi
+          echo "DONE=$DONE" >> $GITHUB_ENV; echo "RESUME=$RESUME" >> $GITHUB_ENV
+          echo "ここまで $DONE 回り"
+      - name: 学習（CPU）
+        run: |
+          MAX=${{ inputs.target }}
+          cd $PP && timeout --signal=INT ${{ inputs.minutes }}m uv run python -m piper_train \
+            --dataset-dir $DATASET_DIR --prosody-dim 16 \
+            --accelerator cpu --devices 1 --precision 32-true \
+            --max_epochs $MAX --batch-size 4 --samples-per-speaker 4 \
+            --checkpoint-epochs ${{ inputs.every }} --quality medium \
+            --base_lr 2e-5 --disable_auto_lr_scaling --ema-decay 0.9995 --max-phoneme-ids 400 --no-wavlm \
+            --val-every-n-epochs 50 --audio-log-epochs 50 \
+            $RESUME --default_root_dir $OUT > /tmp/train.log 2>&1 || echo "学習の終わりの合図: $?"
+          grep -E "Epoch [0-9]+/" /tmp/train.log | tail -n 3 | cut -c1-200 || true
+          tail -n 20 /tmp/train.log | cut -c1-300
+      - name: 途中経過を暗号化して残す
+        run: |
+          C=$(ls $OUT/checkpoints/epoch=*.ckpt $OUT/lightning_logs/version_*/checkpoints/epoch=*.ckpt 2>/dev/null | sort -t= -k2 -n | tail -n1)
+          [ -n "$C" ] || { echo "途中経過が無い"; exit 1; }
+          E=$(( $(echo "$C" | sed -E 's/.*epoch=([0-9]+).*/\1/') + 1 )); echo "$E" > /tmp/epoch.txt; echo "EP=$E" >> $GITHUB_ENV; echo "最新: $C → $E 回り"
+          echo "CKPT=$C" >> $GITHUB_ENV
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$C" -out /tmp/last.ckpt.enc -pass env:VOICE_KEY
+          gh release view train-ckpt >/dev/null 2>&1 || gh release create train-ckpt --title "姉さんの学習の途中経過（暗号化）" --notes "piper-plus の学習の途中経過。鍵で暗号化してある。"
+          gh release upload train-ckpt /tmp/last.ckpt.enc /tmp/epoch.txt --clobber
+      - name: 声（onnx）と試しの声を作る
+        run: |
+          mkdir -p /tmp/model /tmp/samples
+          cd $PP && uv run python -m piper_train.export_onnx "$CKPT" /tmp/model/kurie_nee.onnx && cp $CONFIG /tmp/model/kurie_nee.onnx.json
+          i=0; while IFS= read -r t; do
+            uv run python -m piper_train.infer_onnx --model /tmp/model/kurie_nee.onnx --config $CONFIG --output-dir /tmp/s$i --text "$t" --language ja --speaker-id 0 --noise-scale 0.4
+            ffmpeg -v error -y -i /tmp/s$i/output.wav -b:a 48k /tmp/samples/nee_$i.mp3; i=$((i+1))
+          done < $GITHUB_WORKSPACE/train/sample_texts.txt
+          tar -C /tmp -cf /tmp/nee-model.tar model samples
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in /tmp/nee-model.tar -out /tmp/nee-model-e${EP}.tar.enc -pass env:VOICE_KEY
+          gh release upload train-ckpt /tmp/nee-model-e${EP}.tar.enc --clobber
+      - name: 目標まで次の回を呼ぶ
+        if: inputs.chain && env.EP != '' && fromJSON(env.EP) < fromJSON(inputs.target)
+        run: gh workflow run train.yml -f target=${{ inputs.target }} -f minutes=${{ inputs.minutes }} -f every=${{ inputs.every }} -f chain=true
