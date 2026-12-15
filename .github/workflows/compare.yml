@@ -1,0 +1,25 @@
+# 声の質の比べ（手で回す）。結果は鍵で包んでリリースに置く
+name: compare
+on:
+  workflow_dispatch:
+    inputs:
+      report_text: { description: 'レポートの試しの文（空なら決まった文）', type: string, default: '' }
+permissions: { contents: write }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      VOICE_KEY: ${{ secrets.VOICE_KEY }}
+      REPORT_TEXT: ${{ inputs.report_text }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 入れる
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg time >/dev/null
+          curl -fsSL https://raw.githubusercontent.com/nyosegawa/irodori-cpu/main/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+      - run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out voice/kurie.voice.gguf -pass env:VOICE_KEY
+      - run: scripts/compare.sh
+      - run: gh release create "compare-${{ github.run_id }}" cmp.tar.enc --title "声の比べ ${{ github.run_id }}" --notes "鍵で包んだ比べの音声"
