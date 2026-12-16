@@ -1,0 +1,28 @@
+# ARM の2コアで、その場で作る速さを測る（Oracle の無料サーバーの見込み。手で回す）
+name: armbench
+on: { workflow_dispatch: {} }
+jobs:
+  bench:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: 入れる
+        run: |
+          lscpu | grep -E "Model name|^CPU\(s\)|Flags" | cut -c1-200
+          curl -fsSL https://raw.githubusercontent.com/nyosegawa/irodori-cpu/main/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+      - run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out voice/kurie.voice.gguf -pass env:VOICE_KEY
+      - name: 測る（2スレッド）
+        run: |
+          T1='こんにちは、姉さんです。'
+          T2='ビットコインは大きな流れでは、まだ下向きです。焦らずに様子を見ましょう。'
+          for m in irodori-tts-v5-mf irodori-tts-v5; do for p in int8 f32; do
+            irodori-cpu say $m --voice voice/kurie.voice.gguf --threads 2 --precision $p --seed 1 --text "$T1" -o /tmp/w.wav >/dev/null 2>&1 || true
+            for t in "$T1" "$T2"; do
+              s=$(date +%s.%N); irodori-cpu say $m --voice voice/kurie.voice.gguf --threads 2 --precision $p --seed 1 --text "$t" -o /tmp/o.wav >/dev/null 2>&1; e=$(date +%s.%N)
+              d=$(python3 -c "import wave;w=wave.open('/tmp/o.wav');print(round(w.getnframes()/w.getframerate(),2))")
+              echo "RESULT $m $p 文${#t}字 音声${d}秒 かかった$(python3 -c "print(round($e-$s,2))")秒"
+            done
+          done; done
