@@ -1,0 +1,18 @@
+# 前の run の artifact（鍵で包んだ物）をリリースへ移す（container は artifact を直接落とせないため）。手で回す
+name: art2rel
+on:
+  workflow_dispatch:
+    inputs:
+      run_id: { description: 'artifact のある run', type: string, required: true }
+      name: { description: 'artifact の名前', type: string, required: true }
+permissions: { contents: write, actions: read }
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - run: |
+          gh run download "${{ inputs.run_id }}" -R "$GITHUB_REPOSITORY" -n "${{ inputs.name }}" -D a
+          ls -la a
+          gh release create "${{ inputs.name }}-${{ inputs.run_id }}" a/* -R "$GITHUB_REPOSITORY" --title "${{ inputs.name }} ${{ inputs.run_id }}" --notes "鍵で包んだ物"
