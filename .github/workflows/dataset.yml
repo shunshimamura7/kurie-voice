@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       list: { description: 'train/ の文のリスト名', type: string, default: 'test150' }
+      from_run: { description: '前の回（止めた回など）の部品も足す run id', type: string, default: '' }
 permissions: { contents: write }  # 暗号化した材料をリリースに置くため
 env: { SHARDS: '20', LIST: '${{ inputs.list }}' }
 jobs:
@@ -41,13 +42,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: 'part-*', merge-multiple: true }
+      - name: 前の回の部品
+        if: inputs.from_run != ''
+        run: mkdir -p old && gh run download ${{ inputs.from_run }} -p 'part-*' -D old && for f in old/*/part-*.tar.enc; do cp "$f" "old-$(basename $f)"; done; ls
       - name: 前の分と合わせて暗号化してリリースに置く
         run: |
           mkdir -p out
           if gh release download dataset-${LIST} -p "dataset-${LIST}.zip.enc" -O prev.zip.enc; then
             openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in prev.zip.enc -out prev.zip -pass env:VOICE_KEY && (cd out && unzip -qo ../prev.zip && rm -f README.txt && mv metadata.csv meta-prev.csv)
           fi
-          for f in part-*.tar.enc; do [ -e "$f" ] && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in $f -pass env:VOICE_KEY | tar -C out -xf -; done
+          for f in part-*.tar.enc old-part-*.tar.enc; do [ -e "$f" ] && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in $f -pass env:VOICE_KEY | tar -C out -xf -; done
           cat out/meta-*.csv | grep . | sort -u -t'|' -k1,1 > out/metadata.csv && rm out/meta-*.csv
           cut -d'|' -f1 out/metadata.csv > done.txt
           N=$(wc -l < out/metadata.csv); ALL=$(grep -c . train/${LIST}.txt); S=$(for w in out/wavs/*.wav; do ffprobe -v error -show_entries format=duration -of csv=p=0 "$w"; done | awk '{s+=$1} END {printf "%.1f", s/60}')
