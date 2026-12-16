@@ -1,0 +1,25 @@
+# ARM でその場で作る声の聞き比べ（v5 f32＝今のレポート／v5 int8／MF int8）。鍵で包んだ artifact に置く。手で回す
+name: armlisten
+on: { workflow_dispatch: {} }
+jobs:
+  listen:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          git clone --depth 1 https://github.com/nyosegawa/irodori-cpu /tmp/ic
+          cmake -S /tmp/ic -B /tmp/ic/build -DCMAKE_BUILD_TYPE=Release >/dev/null && cmake --build /tmp/ic/build -j 4 >/dev/null
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out voice/kurie.voice.gguf -pass env:VOICE_KEY
+          T='こんにちは、姉さんです。ビットコインは大きな流れでは、まだ下向きです。焦らずに様子を見ましょう。'
+          mkdir -p out; n=0
+          for mp in "irodori-tts-v5 f32 1_今のレポートと同じ" "irodori-tts-v5 int8 2_速い版" "irodori-tts-v5-mf int8 3_いちばん速い版"; do
+            set -- $mp
+            /tmp/ic/build/irodori-cpu say $1 --voice voice/kurie.voice.gguf --threads 2 --precision $2 --seed 1 --text "$T" -o /tmp/o.wav >/dev/null 2>&1
+            ffmpeg -loglevel error -y -i /tmp/o.wav -af alimiter=limit=0.89 -ac 1 -b:a 128k "out/$3.mp3"
+          done
+          cd out && zip -q ../l.zip *.mp3 && cd .. && openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -in l.zip -out l.zip.enc -pass env:VOICE_KEY
+      - uses: actions/upload-artifact@v4
+        with: { name: listen, path: l.zip.enc, retention-days: 3 }
