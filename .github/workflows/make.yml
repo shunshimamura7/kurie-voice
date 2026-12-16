@@ -15,7 +15,7 @@ concurrency: { group: make, cancel-in-progress: false }
 jobs:
   make:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 110  # 12/17：遅い機械に当たると60分を超えた
     environment: { name: github-pages }
     env:
       VOICE_KEY: ${{ secrets.VOICE_KEY }}
@@ -44,4 +44,10 @@ jobs:
         if: steps.chk.outputs.skip != '1'
         with: { path: site }
       - uses: actions/deploy-pages@v4
+        id: dep
         if: steps.chk.outputs.skip != '1'
+        continue-on-error: true  # 時々「artifact metadata」で落ちる→少し待ってもう1回
+      - if: steps.chk.outputs.skip != '1' && steps.dep.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/deploy-pages@v4
+        if: steps.chk.outputs.skip != '1' && steps.dep.outcome == 'failure'
