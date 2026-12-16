@@ -1,0 +1,34 @@
+# Oracle 用の cloud-init の中身を ARM の機械で試す（caddy と iptables は除く）。手で回す
+name: servertest
+on: { workflow_dispatch: {} }
+jobs:
+  t:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -e
+          sudo mkdir -p /etc/irodori && printf '%s\n' "$VOICE_KEY" | sudo tee /etc/irodori/voice_key >/dev/null && echo testkey | sudo tee /etc/irodori/api_key >/dev/null
+          python3 - <<'PY' > /tmp/cmds.txt
+          import yaml
+          c=yaml.safe_load(open('server/oracle-cloud-init.yaml'))
+          for f in c['write_files']:
+              if f['path'].endswith('.service'): open('/tmp/irodori.service','w').write(f['content'])
+          for r in c['runcmd']:
+              s=r[2]
+              if 'iptables' in s or 'caddy' in s.lower(): continue
+              print(s)
+          PY
+          sudo cp /tmp/irodori.service /etc/systemd/system/irodori.service
+          sudo apt-get install -y -qq cmake >/dev/null
+          while IFS= read -r l; do echo "== $l" | cut -c1-120; sudo bash -c "$l"; done < /tmp/cmds.txt
+          for i in $(seq 1 60); do curl -fsS -H 'Authorization: Bearer testkey' http://127.0.0.1:8080/health && break; sleep 5; done
+          echo; free -m
+          s=$(date +%s.%N)
+          curl --fail-with-body -sS http://127.0.0.1:8080/v1/audio/speech -H 'Authorization: Bearer testkey' -H 'Content-Type: application/json' \
+            -d '{"input":"こんにちは、姉さんです。ビットコインは大きな流れでは、まだ下向きです。焦らずに様子を見ましょう。","voice":"nee","seed":1}' -o /tmp/t.mp3
+          e=$(date +%s.%N); ls -la /tmp/t.mp3; echo "かかった $(python3 -c "print(round($e-$s,2))")秒"
+          ps -o rss,cmd -C irodori-cpu
+          curl -s -o /dev/null -w 'no key: %{http_code}\n' http://127.0.0.1:8080/health

@@ -1,0 +1,38 @@
+#cloud-config
+# Oracle の無料サーバー（Ampere A1・Ubuntu 24.04）で姉さんの声をその場で作る（irodori-cpu serve・MF int8）。
+# 作る時の「cloud-init スクリプト」にこのファイルを丸ごと貼り、下の2つの ここに… だけをしゅんが書き換える。
+# 外からは https://<公開IPの点を-に>.sslip.io/v1/audio/speech （鍵が要る）。鍵や声はこのファイルに残らない。
+write_files:
+  - path: /etc/irodori/voice_key
+    permissions: '0600'
+    content: |
+      ここに VOICE_KEY
+  - path: /etc/irodori/api_key
+    permissions: '0600'
+    content: |
+      ここに NEE_API_KEY
+  - path: /etc/systemd/system/irodori.service
+    content: |
+      [Unit]
+      Description=irodori-cpu serve (姉さん)
+      After=network-online.target
+      Wants=network-online.target
+      [Service]
+      User=irodori
+      Environment=HOME=/var/lib/irodori
+      ExecStart=/opt/irodori/irodori-cpu serve irodori-tts-v5-mf --add-voice nee=/var/lib/irodori/kurie.voice.gguf --precision int8 --threads 2 --api-key-file /var/lib/irodori/api_key --host 127.0.0.1 --port 8080
+      Restart=always
+      RestartSec=5
+      [Install]
+      WantedBy=multi-user.target
+package_update: true
+packages: [build-essential, cmake, git, curl, openssl, caddy, iptables-persistent]
+runcmd:
+  - [bash, -c, 'iptables -I INPUT 5 -p tcp --dport 80 -j ACCEPT && iptables -I INPUT 5 -p tcp --dport 443 -j ACCEPT && netfilter-persistent save']
+  - [bash, -c, 'useradd -r -m -d /var/lib/irodori irodori || true']
+  - [bash, -c, 'git clone --depth 1 https://github.com/nyosegawa/irodori-cpu /opt/irodori-src && cmake -S /opt/irodori-src -B /opt/irodori-src/build -DCMAKE_BUILD_TYPE=Release && cmake --build /opt/irodori-src/build -j 2 && mkdir -p /opt/irodori && cp /opt/irodori-src/build/irodori-cpu /opt/irodori/']
+  - [bash, -c, 'cd /var/lib/irodori && curl -fsSL -o v.enc https://raw.githubusercontent.com/shunshimamura7/kurie-voice/main/voice/kurie.voice.gguf.enc && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in v.enc -out kurie.voice.gguf -pass file:/etc/irodori/voice_key && rm -f v.enc /etc/irodori/voice_key']
+  - [bash, -c, 'install -o irodori -m 600 /etc/irodori/api_key /var/lib/irodori/api_key && chown -R irodori /var/lib/irodori']
+  - [bash, -c, 'sudo -u irodori HOME=/var/lib/irodori /opt/irodori/irodori-cpu pull irodori-tts-v5-mf || true']
+  - [bash, -c, 'systemctl daemon-reload && systemctl enable --now irodori']
+  - [bash, -c, 'ip=$(curl -fsS https://api.ipify.org) && h="${ip//./-}.sslip.io" && echo "$h" > /etc/irodori/host && printf "%s {\n  reverse_proxy 127.0.0.1:8080\n}\n" "$h" > /etc/caddy/Caddyfile && systemctl restart caddy']
