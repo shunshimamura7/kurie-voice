@@ -9,10 +9,14 @@ const VOICE = process.env.VOICE || 'voice/kurie.voice.gguf';
 // 12/16 しゅん「C」の質で材料も作る（v5-Small）。MODEL=irodori-tts-v5-mf で前の速い作り方
 const MODEL = process.env.MODEL || 'irodori-tts-v5';
 const all = fs.readFileSync(`train/${LIST}.txt`, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf('|'); return { id: l.slice(0, i), t: l.slice(i + 1) }; });
-const rows = all.filter((_, k) => k % SHARDS === SHARD);
+// 12/16：遅い機械に当たると1文 約5分かかる（ふつうは約25秒）。済んだ文（リリースの done.txt）は飛ばし、BUDGET_MIN 分で切り上げる＝何回か回して埋める
+const done = new Set(fs.existsSync('done.txt') ? fs.readFileSync('done.txt', 'utf8').split('\n').map((l) => l.trim()).filter(Boolean) : []);
+const BUDGET = +(process.env.BUDGET_MIN || 50) * 60000;
+const rows = all.filter((r, k) => !done.has(r.id)).filter((_, k) => k % SHARDS === SHARD);
 fs.mkdirSync('out/wavs', { recursive: true });
 const meta = [], t0 = Date.now(); let sec = 0, bad = 0;
 for (const [k, r] of rows.entries()) {
+  if (Date.now() - t0 > BUDGET) { console.log(`時間切れで切り上げ（残り ${rows.length - k}文）`); break; }
   try {
     execFileSync('irodori-cpu', ['say', MODEL, '--voice', VOICE, '--precision', 'f32', '--seed', String(1 + k), '--text', r.t, '-o', '/tmp/raw.wav'], { stdio: ['ignore', 'ignore', 'inherit'] });
     // 22,050Hz・モノラルに。前後の無音を少し切る

@@ -1,4 +1,5 @@
 # 学習用の読み上げを作る（手で動かす）。20に分けて同時に作り、まとめて鍵で暗号化してリリースに置く（公開リポジトリなので素のままは置かない）
+# 12/16：遅い機械に当たる分割があるので、各分割は50分で切り上げ、済んだ文（リリースの done.txt）を飛ばして何回か回すと埋まる
 name: dataset
 on:
   workflow_dispatch:
@@ -9,11 +10,13 @@ env: { SHARDS: '20', LIST: '${{ inputs.list }}' }
 jobs:
   make:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 70
     strategy: { fail-fast: false, matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] } }
-    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', SHARD: '${{ matrix.shard }}' }
+    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', SHARD: '${{ matrix.shard }}', GH_TOKEN: '${{ github.token }}', BUDGET_MIN: '50' }
     steps:
       - uses: actions/checkout@v4
+      - name: 済んだ文の一覧
+        run: gh release download dataset-${LIST} -p done.txt || touch done.txt; wc -l done.txt
       - name: irodori-cpu と ffmpeg を入れる
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
@@ -31,21 +34,26 @@ jobs:
         with: { name: 'part-${{ matrix.shard }}', path: 'part-${{ matrix.shard }}.tar.enc', retention-days: 3 }
   join:
     needs: make
+    if: always()
     runs-on: ubuntu-latest
     env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', GH_TOKEN: '${{ github.token }}' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { pattern: 'part-*', merge-multiple: true }
-      - name: まとめて暗号化してリリースに置く
+      - name: 前の分と合わせて暗号化してリリースに置く
         run: |
           mkdir -p out
-          for f in part-*.tar.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in $f -pass env:VOICE_KEY | tar -C out -xf -; done
-          cat out/meta-*.csv | grep . | sort > out/metadata.csv && rm out/meta-*.csv
-          N=$(wc -l < out/metadata.csv); S=$(for w in out/wavs/*.wav; do ffprobe -v error -show_entries format=duration -of csv=p=0 "$w"; done | awk '{s+=$1} END {printf "%.1f", s/60}')
-          printf "姉さんの学習用の読み上げ（Irodori-TTS v5-Small・声のもとは本人の同意を得た録音）\n%s文・%s分\n作成 %s\n" "$N" "$S" "$(date -u +%FT%TZ)" > out/README.txt
+          if gh release download dataset-${LIST} -p "dataset-${LIST}.zip.enc" -O prev.zip.enc; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in prev.zip.enc -out prev.zip -pass env:VOICE_KEY && (cd out && unzip -qo ../prev.zip && rm -f README.txt && mv metadata.csv meta-prev.csv)
+          fi
+          for f in part-*.tar.enc; do [ -e "$f" ] && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in $f -pass env:VOICE_KEY | tar -C out -xf -; done
+          cat out/meta-*.csv | grep . | sort -u -t'|' -k1,1 > out/metadata.csv && rm out/meta-*.csv
+          cut -d'|' -f1 out/metadata.csv > done.txt
+          N=$(wc -l < out/metadata.csv); ALL=$(grep -c . train/${LIST}.txt); S=$(for w in out/wavs/*.wav; do ffprobe -v error -show_entries format=duration -of csv=p=0 "$w"; done | awk '{s+=$1} END {printf "%.1f", s/60}')
+          printf "姉さんの学習用の読み上げ（Irodori-TTS v5-Small・声のもとは本人の同意を得た録音）\n%s文（全%s文）・%s分\n作成 %s\n" "$N" "$ALL" "$S" "$(date -u +%FT%TZ)" > out/README.txt
           cat out/README.txt
           cd out && zip -qr ../dataset.zip wavs metadata.csv README.txt && cd ..
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in dataset.zip -out dataset-${LIST}.zip.enc -pass env:VOICE_KEY
           gh release view dataset-${LIST} >/dev/null 2>&1 || gh release create dataset-${LIST} --title "学習の材料 ${LIST}（暗号化）" --notes "姉さんの学習用の読み上げ。鍵で暗号化してある。"
-          gh release upload dataset-${LIST} dataset-${LIST}.zip.enc --clobber
+          gh release upload dataset-${LIST} dataset-${LIST}.zip.enc done.txt --clobber
