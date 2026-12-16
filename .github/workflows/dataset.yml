@@ -1,16 +1,16 @@
-# 学習用の読み上げを作る（手で動かす）。6つに分けて同時に作り、まとめて鍵で暗号化してリリースに置く（公開リポジトリなので素のままは置かない）
+# 学習用の読み上げを作る（手で動かす）。20に分けて同時に作り、まとめて鍵で暗号化してリリースに置く（公開リポジトリなので素のままは置かない）
 name: dataset
 on:
   workflow_dispatch:
     inputs:
       list: { description: 'train/ の文のリスト名', type: string, default: 'test150' }
 permissions: { contents: write }  # 暗号化した材料をリリースに置くため
-env: { SHARDS: '6', LIST: '${{ inputs.list }}' }
+env: { SHARDS: '20', LIST: '${{ inputs.list }}' }
 jobs:
   make:
     runs-on: ubuntu-latest
     timeout-minutes: 300
-    strategy: { matrix: { shard: [0, 1, 2, 3, 4, 5] } }
+    strategy: { fail-fast: false, matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] } }
     env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', SHARD: '${{ matrix.shard }}' }
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +43,7 @@ jobs:
           for f in part-*.tar.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in $f -pass env:VOICE_KEY | tar -C out -xf -; done
           cat out/meta-*.csv | grep . | sort > out/metadata.csv && rm out/meta-*.csv
           N=$(wc -l < out/metadata.csv); S=$(for w in out/wavs/*.wav; do ffprobe -v error -show_entries format=duration -of csv=p=0 "$w"; done | awk '{s+=$1} END {printf "%.1f", s/60}')
-          printf "姉さんの学習用の読み上げ（Irodori-TTS v5-Small-MF・声のもとは本人の同意を得た録音）\n%s文・%s分\n作成 %s\n" "$N" "$S" "$(date -u +%FT%TZ)" > out/README.txt
+          printf "姉さんの学習用の読み上げ（Irodori-TTS v5-Small・声のもとは本人の同意を得た録音）\n%s文・%s分\n作成 %s\n" "$N" "$S" "$(date -u +%FT%TZ)" > out/README.txt
           cat out/README.txt
           cd out && zip -qr ../dataset.zip wavs metadata.csv README.txt && cd ..
           openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in dataset.zip -out dataset-${LIST}.zip.enc -pass env:VOICE_KEY

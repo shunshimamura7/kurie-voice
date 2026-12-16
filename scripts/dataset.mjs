@@ -6,13 +6,15 @@ import fs from 'node:fs';
 
 const LIST = process.env.LIST || 'test150', SHARD = +(process.env.SHARD || 0), SHARDS = +(process.env.SHARDS || 1);
 const VOICE = process.env.VOICE || 'voice/kurie.voice.gguf';
+// 12/16 しゅん「C」の質で材料も作る（v5-Small）。MODEL=irodori-tts-v5-mf で前の速い作り方
+const MODEL = process.env.MODEL || 'irodori-tts-v5';
 const all = fs.readFileSync(`train/${LIST}.txt`, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.indexOf('|'); return { id: l.slice(0, i), t: l.slice(i + 1) }; });
 const rows = all.filter((_, k) => k % SHARDS === SHARD);
 fs.mkdirSync('out/wavs', { recursive: true });
 const meta = [], t0 = Date.now(); let sec = 0, bad = 0;
 for (const [k, r] of rows.entries()) {
   try {
-    execFileSync('irodori-cpu', ['say', 'irodori-tts-v5-mf', '--voice', VOICE, '--precision', 'f32', '--seed', String(1 + k), '--text', r.t, '-o', '/tmp/raw.wav'], { stdio: ['ignore', 'ignore', 'inherit'] });
+    execFileSync('irodori-cpu', ['say', MODEL, '--voice', VOICE, '--precision', 'f32', '--seed', String(1 + k), '--text', r.t, '-o', '/tmp/raw.wav'], { stdio: ['ignore', 'ignore', 'inherit'] });
     // 22,050Hz・モノラルに。前後の無音を少し切る
     execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', '/tmp/raw.wav', '-af', 'silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05,areverse,silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.1,areverse', '-ar', '22050', '-ac', '1', '-sample_fmt', 's16', `out/wavs/${r.id}.wav`]);
     const s = +execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', `out/wavs/${r.id}.wav`]).toString().trim();
