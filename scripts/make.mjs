@@ -9,6 +9,9 @@ const SITE = process.env.SITE || 'https://kurie-nova.kurie88nova-bitcoin.workers
 const PAGES = process.env.PAGES || 'https://shunshimamura7.github.io/kurie-voice';
 const VOICE = process.env.VOICE || 'none';
 const PRECISION = process.env.PRECISION || 'f32';
+// 12/16 しゅん「C」：上のモデル（v5-Small・40ステップ）で、音は落とさず 48kHz のまま（初めの見本と同じ質。MF＋24kHz 64k はこもった）
+const MODEL = process.env.MODEL || 'irodori-tts-v5';
+const ENC = ['-af', 'alimiter=limit=0.89', '-ac', '1', '-b:a', '128k'];
 const FORCE = process.env.FORCE === '1';
 const OUT = 'site/report';
 const out = (k, v) => process.env.GITHUB_OUTPUT && fs.appendFileSync(process.env.GITHUB_OUTPUT, `${k}=${v}\n`);
@@ -24,7 +27,7 @@ const parts = (a.sayParts || []).filter(p => p && p.id && p.t);
 if (!parts.length) throw new Error('sayParts が空');
 let prev = null;
 try { prev = await getJSON(`${PAGES}/report/latest.json?t=${Date.now()}`); } catch {}
-if (!FORCE && prev && prev.at === a.at && prev.voice === path.basename(VOICE)) { console.log('同じ回のレポート。作らない:', a.at); out('skip', '1'); process.exit(0); }
+if (!FORCE && prev && prev.at === a.at && prev.voice === path.basename(VOICE) && (prev.model || 'irodori-tts-v5-mf') === MODEL) { console.log('同じ回のレポート。作らない:', a.at); out('skip', '1'); process.exit(0); }
 if (process.env.CHECK_ONLY === '1') { console.log('新しい回:', a.at); out('skip', '0'); process.exit(0); }
 
 // Kurie Nova の声と同じ「読みの直し」（kn-voices.js の yomiRules → readFix・サーバーの英語の読み /api/yomi）を通してから読む。画面の文（t）は変えない
@@ -45,17 +48,17 @@ const list = [];
 const t0 = Date.now();
 for (const [i, p] of parts.entries()) {
   const wav = `/tmp/p${i}.wav`, mp3 = `${OUT}/${String(i).padStart(2, '0')}-${p.id.replace(/[^\w-]/g, '_')}.mp3`;
-  execFileSync('irodori-cpu', ['say', 'irodori-tts-v5-mf', '--voice', VOICE, '--precision', PRECISION, '--seed', '1', '--text', say(p.t), '-o', wav], { stdio: 'inherit' });
-  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', wav, '-af', 'loudnorm=I=-16:TP=-2:LRA=11', '-ar', '24000', '-ac', '1', '-b:a', '64k', mp3]);
+  execFileSync('irodori-cpu', ['say', MODEL, '--voice', VOICE, '--precision', PRECISION, '--seed', '1', '--text', say(p.t), '-o', wav], { stdio: 'inherit' });
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', wav, ...ENC, mp3]);
   const dur = +execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', mp3]).toString().trim();
   list.push({ id: p.id, t: p.t, src: `report/${path.basename(mp3)}`, dur: Math.round(dur * 10) / 10 });
 }
 if (process.env.SAMPLE) {
   fs.mkdirSync('site/sample', { recursive: true });
-  execFileSync('irodori-cpu', ['say', 'irodori-tts-v5-mf', '--voice', VOICE, '--precision', PRECISION, '--seed', '1', '--text', say(process.env.SAMPLE), '-o', '/tmp/s.wav'], { stdio: 'inherit' });
-  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', '/tmp/s.wav', '-af', 'loudnorm=I=-16:TP=-2:LRA=11', '-ar', '24000', '-ac', '1', '-b:a', '64k', 'site/sample/sample.mp3']);
+  execFileSync('irodori-cpu', ['say', MODEL, '--voice', VOICE, '--precision', PRECISION, '--seed', '1', '--text', say(process.env.SAMPLE), '-o', '/tmp/s.wav'], { stdio: 'inherit' });
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', '/tmp/s.wav', ...ENC, 'site/sample/sample.mp3']);
 }
-const man = { at: a.at, voice: path.basename(VOICE), model: 'irodori-tts-v5-mf', precision: PRECISION, made: new Date().toISOString(), sec: Math.round((Date.now() - t0) / 1000), parts: list };
+const man = { at: a.at, voice: path.basename(VOICE), model: MODEL, precision: PRECISION, made: new Date().toISOString(), sec: Math.round((Date.now() - t0) / 1000), parts: list };
 fs.writeFileSync(`${OUT}/latest.json`, JSON.stringify(man, null, 1));
 fs.writeFileSync('site/index.html', '<!doctype html><meta charset="utf-8"><title>kurie-voice</title><p>Kurie Nova の分析レポートの読み上げ音声（<a href="report/latest.json">latest.json</a>）</p>\n');
 console.log('できた:', a.at, list.length, '本', man.sec, '秒', list.reduce((s, x) => s + x.dur, 0).toFixed(1), '秒分');

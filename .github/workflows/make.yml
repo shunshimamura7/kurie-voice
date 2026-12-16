@@ -15,7 +15,7 @@ concurrency: { group: make, cancel-in-progress: false }
 jobs:
   make:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     environment: { name: github-pages }
     env:
       VOICE_KEY: ${{ secrets.VOICE_KEY }}
