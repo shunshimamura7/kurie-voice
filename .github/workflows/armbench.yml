@@ -10,18 +10,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: 入れる
         run: |
-          lscpu | grep -E "Model name|^CPU\(s\)|Flags" | cut -c1-200
-          curl -fsSL https://raw.githubusercontent.com/nyosegawa/irodori-cpu/main/install.sh | sh
+          lscpu | grep -E "Model name|^CPU\(s\)" || true
+          # arm64 の配布は 0.2.0 から（まだ出ていない）→ main をソースから作る
+          git clone --depth 1 https://github.com/nyosegawa/irodori-cpu /tmp/ic
+          cmake -S /tmp/ic -B /tmp/ic/build -DCMAKE_BUILD_TYPE=Release >/dev/null && cmake --build /tmp/ic/build -j 4 >/dev/null
+          b=$(find /tmp/ic/build -type f -name irodori-cpu -perm -u+x | head -1); echo "bin=$b"
+          mkdir -p $HOME/.local/bin && ln -sf "$b" $HOME/.local/bin/irodori-cpu
           echo "$HOME/.local/bin" >> $GITHUB_PATH
       - run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out voice/kurie.voice.gguf -pass env:VOICE_KEY
       - name: 測る（2スレッド）
         run: |
           T1='こんにちは、姉さんです。'
           T2='ビットコインは大きな流れでは、まだ下向きです。焦らずに様子を見ましょう。'
+          irodori-cpu --help 2>&1 | head -40 || true
           for m in irodori-tts-v5-mf irodori-tts-v5; do for p in int8 f32; do
             irodori-cpu say $m --voice voice/kurie.voice.gguf --threads 2 --precision $p --seed 1 --text "$T1" -o /tmp/w.wav >/dev/null 2>&1 || true
             for t in "$T1" "$T2"; do
-              s=$(date +%s.%N); irodori-cpu say $m --voice voice/kurie.voice.gguf --threads 2 --precision $p --seed 1 --text "$t" -o /tmp/o.wav >/dev/null 2>&1; e=$(date +%s.%N)
+              s=$(date +%s.%N); irodori-cpu say $m --voice voice/kurie.voice.gguf --threads 2 --precision $p --seed 1 --text "$t" -o /tmp/o.wav >/tmp/log 2>&1 || tail -5 /tmp/log; e=$(date +%s.%N)
               d=$(python3 -c "import wave;w=wave.open('/tmp/o.wav');print(round(w.getnframes()/w.getframerate(),2))")
               echo "RESULT $m $p 文${#t}字 音声${d}秒 かかった$(python3 -c "print(round($e-$s,2))")秒"
             done
