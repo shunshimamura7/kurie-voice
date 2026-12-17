@@ -11,10 +11,10 @@ permissions:
   contents: read
   pages: write
   id-token: write
-concurrency: { group: make, cancel-in-progress: false }
 jobs:
   make:
     runs-on: ubuntu-latest
+    concurrency: { group: pages, cancel-in-progress: false }  # ニュース（news.yml の join）と Pages を順番に出す
     timeout-minutes: 110  # 12/17：遅い機械に当たると60分を超えた
     environment: { name: github-pages }
     env:
@@ -40,6 +40,10 @@ jobs:
       - name: 読み上げる
         if: steps.chk.outputs.skip != '1'
         run: node scripts/make.mjs
+      - name: ニュースの声を写す（Pages を出し直しても消えないように）
+        if: steps.chk.outputs.skip != '1'
+        env: { MODE: mirror }
+        run: node scripts/news.mjs
       - uses: actions/upload-pages-artifact@v3
         if: steps.chk.outputs.skip != '1'
         with: { path: site }

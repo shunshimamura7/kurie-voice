@@ -1,0 +1,67 @@
+# Kurie Nova のニュースの読み上げの文を、前もって姉さんの声で作って GitHub Pages の news/ に置く（2026-12-17）
+# 起動：Kurie Nova の Cloudflare から30分ごとに dispatch（GitHub の予定は当てにならない）＋念のための予定
+name: news
+on:
+  schedule:
+    - cron: '12 */2 * * *'
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: { group: news, cancel-in-progress: false }
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs: { todo: '${{ steps.l.outputs.todo }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - id: l
+        env: { MODE: list }
+        run: node scripts/news.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: todo, path: out/*.json, retention-days: 1 }
+  make:
+    needs: list
+    if: needs.list.outputs.todo != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7] } }
+    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', MODE: make, SHARD: '${{ matrix.shard }}', SHARDS: '8', BUDGET_MIN: '25' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: todo, path: out }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          curl -fsSL https://raw.githubusercontent.com/nyosegawa/irodori-cpu/main/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+      - run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out voice/kurie.voice.gguf -pass env:VOICE_KEY
+      - run: node scripts/news.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: 'made-${{ matrix.shard }}', path: out/made, retention-days: 1 }
+  join:
+    needs: [list, make]
+    if: always() && needs.list.outputs.todo != '0' && needs.list.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency: { group: pages, cancel-in-progress: false }  # 分析レポート（make.yml）と Pages を順番に出す
+    environment: { name: github-pages }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: todo, path: out }
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'made-*', path: out/made, merge-multiple: true }
+      - env: { MODE: join }
+        run: node scripts/news.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - uses: actions/deploy-pages@v4
+        id: dep
+        continue-on-error: true
+      - if: steps.dep.outcome == 'failure'
+        run: sleep 60
+      - uses: actions/deploy-pages@v4
+        if: steps.dep.outcome == 'failure'
