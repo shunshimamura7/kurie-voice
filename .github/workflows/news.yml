@@ -27,8 +27,8 @@ jobs:
     if: needs.list.outputs.todo != '0'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy: { fail-fast: false, matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7] } }
-    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', MODE: make, SHARD: '${{ matrix.shard }}', SHARDS: '8', BUDGET_MIN: '25' }
+    strategy: { fail-fast: false, matrix: { shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] } }
+    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', MODE: make, SHARD: '${{ matrix.shard }}', SHARDS: '12', BUDGET_MIN: '25' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

@@ -68,7 +68,9 @@ async function sayFix() {
 
 if (MODE === 'list') {
   const { fixed, news } = await wanted(), prev = await prevIndex(), have = prev.k || {};
-  const all = [...news, ...fixed], keep = {};
+  // よく使う決まった文（◯つ目・◯本・以上です などの小さい番号）を先に。これが無いと読み上げ全体が姉さんにならない
+  const first = fixed.filter((t) => !/^(\d+)/.test(t) || +/^(\d+)/.exec(t)[1] <= 40), rest = fixed.filter((t) => !first.includes(t));
+  const all = [...first, ...news, ...rest], keep = {};
   const todo = [];
   for (const t of all) { const k = key(t); keep[k] = 1; if (!have[k] && !todo.some((x) => x.k === k)) todo.push({ k, t }); }
   const now = Date.now();
