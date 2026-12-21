@@ -1,0 +1,31 @@
+# 姉さんのその場の声のサーバーを Modal に出す（手で回す）。要る秘密：MODAL_TOKEN_ID・MODAL_TOKEN_SECRET・VOICE_KEY・NEE_API_KEY
+name: modal-deploy
+on: { workflow_dispatch: {} }
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      VOICE_KEY: ${{ secrets.VOICE_KEY }}
+      NEE_API_KEY: ${{ secrets.NEE_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -q modal
+      - run: modal secret create kurie-nee VOICE_KEY="$VOICE_KEY" NEE_API_KEY="$NEE_API_KEY" --force >/dev/null
+      - run: modal deploy server/modal_app.py
+      - name: 試しに1文
+        run: |
+          set -e
+          U=$(python3 -c "import modal; print(modal.Function.from_name('kurie-nee','serve').get_web_url())")
+          echo "URL: $U"
+          s=$(date +%s.%N)
+          for i in $(seq 1 60); do curl -fsS -o /dev/null -H "Authorization: Bearer $NEE_API_KEY" "$U/health" && break; sleep 3; done
+          m=$(date +%s.%N); echo "起きるまで $(python3 -c "print(round($m-$s,1))")秒"
+          curl --fail-with-body -sS "$U/v1/audio/speech" -H "Authorization: Bearer $NEE_API_KEY" -H 'Content-Type: application/json' \
+            -d '{"input":"こんにちは、姉さんです。今日もよろしくね。","voice":"nee","response_format":"mp3"}' -o /tmp/t.mp3
+          e=$(date +%s.%N); ls -la /tmp/t.mp3; echo "1文 $(python3 -c "print(round($e-$m,2))")秒"
+          curl -s -o /dev/null -w '鍵なし: %{http_code}\n' "$U/health"
