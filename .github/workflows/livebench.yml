@@ -1,0 +1,41 @@
+# その場の声（会話）の速さを x86 の2コア分で測る（Modal の 1 コア＝2 vCPU に合わせる）。手で回す
+name: livebench
+on: { workflow_dispatch: {} }
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -e
+          lscpu | grep -E 'Model name|^CPU\(s\)|Flags' | cut -c1-200
+          sudo apt-get install -y -qq cmake >/dev/null
+          git clone -q --depth 1 https://github.com/nyosegawa/irodori-cpu /tmp/src
+          (cd /tmp/src && cmake -B build -DCMAKE_BUILD_TYPE=Release >/dev/null && cmake --build build -j >/dev/null)
+          sudo cp /tmp/src/build/irodori-cpu /usr/local/bin/
+          irodori-cpu pull irodori-tts-v5-mf >/dev/null
+          du -sh ~/.cache 2>/dev/null || true
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out /tmp/nee.gguf -pass env:VOICE_KEY
+          echo k > /tmp/key
+          T1="こんにちは、姉さんです。"
+          T2="ビットコインは大きな流れでは、まだ下向きです。一日の終わりの値段が五万三百ドルを超えたら、見立てが崩れます。焦らずに、決めた線を守って様子を見ましょう。"
+          for dec in original fast-24k; do
+            extra=""; [ $dec = fast-24k ] && extra="--codec-decoder fast-24k"
+            s=$(date +%s.%N)
+            taskset -c 0,1 irodori-cpu serve irodori-tts-v5-mf --add-voice nee=/tmp/nee.gguf --precision int8 --threads 2 $extra --api-key-file /tmp/key --host 127.0.0.1 --port 8080 > /tmp/serve-$dec.log 2>&1 &
+            P=$!
+            for i in $(seq 1 600); do curl -fsS -o /dev/null -H 'Authorization: Bearer k' http://127.0.0.1:8080/health 2>/dev/null && break; sleep 0.2; done
+            r=$(date +%s.%N); echo "[$dec] 起動 $(python3 -c "print(round($r-$s,2))")秒"
+            for T in "$T1" "$T2" "$T2"; do
+              a=$(date +%s.%N)
+              curl --fail-with-body -sS http://127.0.0.1:8080/v1/audio/speech -H 'Authorization: Bearer k' -H 'Content-Type: application/json' \
+                -d "{\"input\":\"$T\",\"voice\":\"nee\",\"response_format\":\"mp3\"}" -o /tmp/o.mp3
+              b=$(date +%s.%N)
+              d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 /tmp/o.mp3 2>/dev/null || echo ?)
+              echo "[$dec] ${#T}字 音声${d}秒 かかった $(python3 -c "print(round($b-$a,2))")秒 $(stat -c%s /tmp/o.mp3)B"
+            done
+            ps -o rss= -p $P | awk '{print "RSS " int($1/1024) "MB"}'
+            kill $P; sleep 1
+          done
