@@ -29,3 +29,14 @@ jobs:
             -d '{"input":"こんにちは、姉さんです。今日もよろしくね。","voice":"nee","response_format":"mp3"}' -o /tmp/t.mp3
           e=$(date +%s.%N); ls -la /tmp/t.mp3; echo "1文 $(python3 -c "print(round($e-$m,2))")秒"
           curl -s -o /dev/null -w '鍵なし: %{http_code}\n' "$U/health"
+      - name: 止まった後に最初に起きる時の待ち（3分あけて冷えた状態から）
+        run: |
+          set -e
+          U=$(python3 -c "import modal; print(modal.Function.from_name('kurie-nee','serve').get_web_url())")
+          sleep 240
+          for n in 1 2; do
+            s=$(date +%s.%N)
+            curl --fail-with-body -sS --max-time 180 "$U/v1/audio/speech" -H "Authorization: Bearer $NEE_API_KEY" -H 'Content-Type: application/json' \
+              -d '{"input":"ビットコインは大きな流れでは、まだ下向きです。焦らずに様子を見ましょう。","voice":"nee","response_format":"mp3"}' -o /tmp/c.mp3
+            e=$(date +%s.%N); echo "$n 回目（1回目＝冷えた所から）: $(python3 -c "print(round($e-$s,2))")秒 $(stat -c%s /tmp/c.mp3)B"
+          done
