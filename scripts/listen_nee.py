@@ -19,7 +19,7 @@ FIX = {
  '直近二十日': '直近にじゅうにち', '〇・〇一パーセント': 'れいてんれいいちパーセント', '〇・一パーセント': 'れいてんいちパーセント', '〇・三パーセント': 'れいてんさんパーセント',
  '三・一二五ビットコイン': 'さんてんいちにいごビットコイン', '零点四': 'れいてんよん', '零点六': 'れいてんろく', '零点二': 'れいてんに', '一八八番': 'いちはちはち番',
  '一九七八年': '1978年', '二〇二四年': '2024年', '二〇二八年': '2028年', '二〇二二年': '2022年', 'オルタナティブ・ミー': 'オルタナティブミー', '向かい風': 'むかいかぜ',
- 'もう一歩': 'もういっぽ', '含み益': 'ふくみえき', '含み損': 'ふくみぞん', '板': 'いた', '人の頭': 'ひとの頭', '人の心': 'ひとの心', '人の気持ち': 'ひとの気持ち', '人の注文': 'ひとの注文',
+ 'もう一歩': 'もういっぽ', '日足': 'ひあし', '週足': 'しゅうあし', '拮抗': 'きっこう', '含み益': 'ふくみえき', '含み損': 'ふくみぞん', '板': 'いた', '人の頭': 'ひとの頭', '人の心': 'ひとの心', '人の気持ち': 'ひとの気持ち', '人の注文': 'ひとの注文',
 }
 PAT = re.compile('|'.join(re.escape(k) for k in sorted(FIX, key=len, reverse=True)))
 def say_text(s):
@@ -28,6 +28,13 @@ def say_text(s):
 def kana(s):
   s = re.sub(r'[^\w%％.．]', '', s)
   return re.sub(r'[^ァ-ヴー]', '', pyopenjtalk.g2p(s, kana=True)).replace('ヲ', 'オ').replace('ヅ', 'ズ').replace('ヂ', 'ジ').replace('ー', '')
+# 聞き取りが、正しい読みに別の字を当てただけの物をそろえる（たてぎょく→縦玉 など。読みの間違いではない）
+HEARD = [(r'縦[玉極]|建玉', 'たてぎょく'), (r'(?i)mac-?d|マックD|マクディー?', 'マックディー'), (r'冷やし', 'ひあし'), (r'餅高|持高', 'もちだか'), (r'終わり値', 'おわりね'), (r'成行', 'なりゆき'),
+ (r'(?i)rsi', 'アールエスアイ'), (r'(?i)etf', 'イーティーエフ'), (r'(?i)sns', 'エスエヌエス'), (r'(?i)%d', 'パーセントディー'), (r'(?i)%k|%計', 'パーセントケー'), (r'騙し', 'だまし'), (r'0\.01%', 'れいてんれいいちパーセント'), (r'(\d)[つ]目', r'\1つめ')]
+def norm(h):
+  h = re.sub(r'(?<=[\u3040-\u9fff\d]) (?=[\u3040-\u9fff\d])', '', h)
+  for a, b in HEARD: h = re.sub(a, b, h)
+  return h
 def chunks(s):
   out = []
   for x in re.findall(r'[^。]+。?', s):
@@ -52,12 +59,12 @@ for i, s in enumerate(ch['segs']):
   segs.append(round(t, 2)); cs = chunks(s)
   for j, c in enumerate(cs):
     txt = say_text(c); want = kana(txt); best = None
-    for seed in (1, 2, 3, 4):
+    for seed in (1, 2, 3, 4, 5):
       subprocess.run(['irodori-cpu', 'say', MODEL, '--voice', VOICE, '--precision', PREC, '--seed', str(seed), '--text', txt, '-o', '/tmp/a.wav'], check=True, stdout=subprocess.DEVNULL)
       subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', '/tmp/a.wav', '-ac', '1', '-ar', str(SR), '/tmp/b.wav'], check=True)
-      a = trim(sf.read('/tmp/b.wav', dtype='float32')[0]); h = hear('/tmp/b.wav'); r = difflib.SequenceMatcher(None, want, kana(h), autojunk=False).ratio()
+      a = trim(sf.read('/tmp/b.wav', dtype='float32')[0]); h = hear('/tmp/b.wav'); r = difflib.SequenceMatcher(None, want, kana(norm(h)), autojunk=False).ratio()
       cps = len(want) / (len(a) / SR)
-      ok = r >= .93 and 4.5 <= cps <= 12
+      ok = r >= .97 and 4.5 <= cps <= 12
       if best is None or (ok, r) > (best[4], best[0]): best = (r, a, h, seed, ok, cps)
       if ok: break
     r, a, h, seed, ok, cps = best

@@ -11,13 +11,17 @@ jobs:
   rel:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs: { nee: '${{ steps.r.outputs.nee }}', zen: '${{ steps.r.outputs.zen }}' }
     steps:
+      - uses: actions/checkout@v4
+      - id: r  # 作る物は listen/run.json（nee＝姉さんで作る章・zen＝マリンとカイも作るか）
+        run: jq -r '"nee=\(.nee|tojson)\nzen=\(.zen)"' listen/run.json >> "$GITHUB_OUTPUT"
       - run: gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --title "耳で聞く講座の声 ${{ github.run_id }}" --notes "サイトの /listen/ で使う音声。音声合成：ZEN-TTS（https://zenryokukikai.com）・Irodori-TTS"
   nee:
     needs: rel
     runs-on: ubuntu-latest
     timeout-minutes: 200
-    strategy: { fail-fast: false, max-parallel: 10, matrix: { ch: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] } }
+    strategy: { fail-fast: false, max-parallel: 10, matrix: { ch: '${{ fromJSON(needs.rel.outputs.nee) }}' } }
     env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', CH: '${{ matrix.ch }}', VOICE: voice/kurie.voice.gguf }
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +35,7 @@ jobs:
       - run: gh release upload "$TAG" out/* --clobber
   zen:
     needs: rel
-    if: ${{ !contains(github.event.head_commit.message, '[nee]') }}  # 姉さんだけ作り直す時
+    if: needs.rel.outputs.zen == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy: { fail-fast: false, matrix: { v: [marine, kai], chs: ['1,2,3,4,5', '6,7,8,9,10', '11,12,13,14'] } }
