@@ -1,0 +1,70 @@
+# 「耳で聞く相場の読み方」（Kurie Nova の /listen/）の1章を、姉さんの声で作る（2026-12-28 しゅん「ここの声選べるようにしてほしい」）
+#   文は listen/text.json（サイトの字幕と同じ）。文のまとまり（90字まで）ごとに作り、聞き取り（Whisper）で読みを元の文と比べ、外れたら別の種で作り直す
+# 使い方: CH=1 VOICE=voice/kurie.voice.gguf python3 scripts/listen_nee.py → out/nee-chNN.mp3・out/nee-chNN.json（段落の始まりの秒・確かめの結果）
+import difflib, json, os, re, subprocess
+import numpy as np, soundfile as sf, pyopenjtalk
+from faster_whisper import WhisperModel
+
+CH = int(os.environ['CH']); VOICE = os.environ['VOICE']
+MODEL = os.environ.get('MODEL', 'irodori-tts-v5'); PREC = os.environ.get('PRECISION', 'f32')
+ch = next(c for c in json.load(open('listen/text.json', encoding='utf-8')) if c['no'] == CH)
+os.makedirs('out', exist_ok=True)
+
+# 読みを間違えやすい言葉（長い物から）。講座の ZEN の辞書と同じ読みを、ひらがな・数字で書く
+FIX = {
+ '%K': 'パーセントケー', '%D': 'パーセントディー', 'MACD': 'マックディー', 'RSI': 'アールエスアイ', 'DVOL': 'ディーボル', 'MVRV': 'エムブイアールブイ',
+ 'SOPR': 'ソーパー', 'ETF': 'イーティーエフ', 'SNS': 'エスエヌエス', '逆三尊': 'ぎゃくさんぞん', '三尊': 'さんぞん', '旗ざお': 'はたざお', '保ち合い': 'もちあい',
+ '持ち高': 'もちだか', '建玉': 'たてぎょく', '逆指値': 'ぎゃくさしね', '指値': 'さしね', '成行': 'なりゆき', '見せ板': 'みせいた', '始値': 'はじめね', '終値': 'おわりね',
+ '高値': 'たかね', '安値': 'やすね', '上ひげ': 'うわひげ', '下ひげ': 'したひげ', '利回り': 'りまわり', '強欲': 'ごうよく', '二十日線': 'にじゅうにち線',
+ '直近二十日': '直近にじゅうにち', '〇・〇一パーセント': 'れいてんれいいちパーセント', '〇・一パーセント': 'れいてんいちパーセント', '〇・三パーセント': 'れいてんさんパーセント',
+ '三・一二五ビットコイン': 'さんてんいちにいごビットコイン', '零点四': 'れいてんよん', '零点六': 'れいてんろく', '零点二': 'れいてんに', '一八八番': 'いちはちはち番',
+ '一九七八年': '1978年', '二〇二四年': '2024年', '二〇二八年': '2028年', '二〇二二年': '2022年', 'オルタナティブ・ミー': 'オルタナティブミー', '向かい風': 'むかいかぜ',
+ 'もう一歩': 'もういっぽ', '含み益': 'ふくみえき', '含み損': 'ふくみぞん', '板': 'いた', '人の頭': 'ひとの頭', '人の心': 'ひとの心', '人の気持ち': 'ひとの気持ち', '人の注文': 'ひとの注文',
+}
+PAT = re.compile('|'.join(re.escape(k) for k in sorted(FIX, key=len, reverse=True)))
+def say_text(s):
+  s = PAT.sub(lambda m: FIX[m.group(0)], s)
+  return re.sub(r'(^|。)人(は|には|が)', r'\1ひと\2', s)
+def kana(s):
+  s = re.sub(r'[^\w%％.．]', '', s)
+  return re.sub(r'[^ァ-ヴー]', '', pyopenjtalk.g2p(s, kana=True)).replace('ヲ', 'オ').replace('ヅ', 'ズ').replace('ヂ', 'ジ').replace('ー', '')
+def chunks(s):
+  out = []
+  for x in re.findall(r'[^。]+。?', s):
+    if out and len(out[-1]) + len(x) <= 90: out[-1] += x
+    else: out.append(x)
+  return out
+asr = WhisperModel('large-v3-turbo', device='cpu', compute_type='int8')
+def hear(wav): return ''.join(s.text for s in asr.transcribe(wav, language='ja', beam_size=2, condition_on_previous_text=False)[0])
+
+SR = 48000
+def trim(a):
+  n = int(SR * .02); e = np.sqrt(np.convolve(a * a, np.ones(n) / n, 'same')); ix = np.where(e > .004)[0]
+  if not len(ix): return a
+  return a[max(0, ix[0] - int(SR * .04)):ix[-1] + int(SR * .12)]
+parts, segs, log, t = [], [], [], 0.0
+def put(a):
+  global t
+  parts.append(a); t += len(a) / SR
+for i, s in enumerate(ch['segs']):
+  segs.append(round(t, 2)); cs = chunks(s)
+  for j, c in enumerate(cs):
+    txt = say_text(c); want = kana(txt); best = None
+    for seed in (1, 2, 3, 4):
+      subprocess.run(['irodori-cpu', 'say', MODEL, '--voice', VOICE, '--precision', PREC, '--seed', str(seed), '--text', txt, '-o', '/tmp/a.wav'], check=True, stdout=subprocess.DEVNULL)
+      subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', '/tmp/a.wav', '-ac', '1', '-ar', str(SR), '/tmp/b.wav'], check=True)
+      a = trim(sf.read('/tmp/b.wav', dtype='float32')[0]); h = hear('/tmp/b.wav'); r = difflib.SequenceMatcher(None, want, kana(h), autojunk=False).ratio()
+      cps = len(want) / (len(a) / SR)
+      ok = r >= .93 and 4.5 <= cps <= 12
+      if best is None or (ok, r) > (best[4], best[0]): best = (r, a, h, seed, ok, cps)
+      if ok: break
+    r, a, h, seed, ok, cps = best
+    log.append({'seg': i, 'src': c, 'say': txt, 'heard': h, 'r': round(r, 3), 'seed': seed, 'cps': round(cps, 1), 'at': round(t, 2), 'dur': round(len(a) / SR, 2)})
+    print(f"{i}-{j} r={r:.3f} seed={seed} cps={cps:.1f} {len(a)/SR:.1f}s | {txt} | {h}", flush=True)
+    put(a)
+    if j + 1 < len(cs): put(np.zeros(int(SR * .4), 'float32'))
+  put(np.zeros(int(SR * .7), 'float32'))
+name = f'nee-ch{CH:02d}'
+sf.write('/tmp/all.wav', np.concatenate(parts), SR)
+subprocess.run(['bash', 'scripts/listen_enc.sh', '/tmp/all.wav', f'out/{name}.mp3'], check=True)
+json.dump({'no': CH, 'dur': round(t, 1), 't': segs, 'log': log}, open(f'out/{name}.json', 'w', encoding='utf-8'), ensure_ascii=False)

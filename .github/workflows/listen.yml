@@ -1,0 +1,44 @@
+# 「耳で聞く相場の読み方」の音声を、姉さん・マリン・カイの声で作り、リリースに置く（文が変わった時だけ・手で回す。2026-12-28）
+name: listen
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [claude/project-thread-3e1akc]
+    paths: ['listen/**', 'scripts/listen*', '.github/workflows/listen.yml']
+permissions: { contents: write }
+env: { GH_TOKEN: '${{ github.token }}', TAG: 'listen-voices-${{ github.run_id }}' }
+jobs:
+  rel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --title "耳で聞く講座の声 ${{ github.run_id }}" --notes "サイトの /listen/ で使う音声。音声合成：ZEN-TTS（https://zenryokukikai.com）・Irodori-TTS"
+  nee:
+    needs: rel
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy: { fail-fast: false, max-parallel: 10, matrix: { ch: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] } }
+    env: { VOICE_KEY: '${{ secrets.VOICE_KEY }}', CH: '${{ matrix.ch }}', VOICE: voice/kurie.voice.gguf }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          curl -fsSL https://raw.githubusercontent.com/nyosegawa/irodori-cpu/main/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+          pip install -q faster-whisper soundfile pyopenjtalk-plus
+      - run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out voice/kurie.voice.gguf -pass env:VOICE_KEY
+      - run: python3 scripts/listen_nee.py
+      - run: gh release upload "$TAG" out/* --clobber
+  zen:
+    needs: rel
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { v: [marine, kai], chs: ['1,2,3,4,5', '6,7,8,9,10', '11,12,13,14'] } }
+    env: { VOICE_ID: '${{ matrix.v }}', CHS: '${{ matrix.chs }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
+          npm i --no-save --no-package-lock puppeteer-core
+      - run: node scripts/listen-zen.mjs
+      - run: gh release upload "$TAG" out/* --clobber
