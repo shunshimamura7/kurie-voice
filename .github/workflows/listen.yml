@@ -27,7 +27,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg >/dev/null
-          curl -fsSL https://raw.githubusercontent.com/nyosegawa/irodori-cpu/main/install.sh | sh
+          for i in 1 2 3 4; do curl -fsSL https://raw.githubusercontent.com/nyosegawa/irodori-cpu/main/install.sh | sh; [ -x "$HOME/.local/bin/irodori-cpu" ] && break; sleep 20; done
+          test -x "$HOME/.local/bin/irodori-cpu"
           echo "$HOME/.local/bin" >> $GITHUB_PATH
           pip install -q faster-whisper soundfile pyopenjtalk-plus
       - run: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in voice/kurie.voice.gguf.enc -out voice/kurie.voice.gguf -pass env:VOICE_KEY
