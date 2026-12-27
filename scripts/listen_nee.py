@@ -35,7 +35,9 @@ def chunks(s):
     else: out.append(x)
   return out
 asr = WhisperModel('large-v3-turbo', device='cpu', compute_type='int8')
-def hear(wav): return ''.join(s.text for s in asr.transcribe(wav, language='ja', beam_size=2, condition_on_previous_text=False)[0])
+def hear(wav):  # 16kHz の数字の並びで渡す（faster-whisper の読み込みは PyAV の版で落ちる）
+  raw = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', wav, '-f', 'f32le', '-ac', '1', '-ar', '16000', '-'], check=True, stdout=subprocess.PIPE).stdout
+  return ''.join(s.text for s in asr.transcribe(np.frombuffer(raw, dtype='float32'), language='ja', beam_size=2, condition_on_previous_text=False)[0])
 
 SR = 48000
 def trim(a):
