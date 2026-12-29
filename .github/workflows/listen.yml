@@ -19,6 +19,7 @@ jobs:
       - run: gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --title "耳で聞く講座の声 ${{ github.run_id }}" --notes "サイトの /listen/ で使う音声。音声合成：ZEN-TTS（https://zenryokukikai.com）・Irodori-TTS"
   nee:
     needs: rel
+    if: needs.rel.outputs.nee != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 200
     strategy: { fail-fast: false, max-parallel: 10, matrix: { ch: '${{ fromJSON(needs.rel.outputs.nee) }}' } }
