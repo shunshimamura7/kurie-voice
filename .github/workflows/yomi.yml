@@ -1,0 +1,18 @@
+# 「耳で聞く相場の読み方」のマリン・カイの読みを、エンジンから取り出してリリースに置く（手で回す。2026-12-29）
+name: yomi
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [claude/project-thread-3e1akc]
+    paths: ['scripts/yomi-zen.mjs', '.github/workflows/yomi.yml']
+permissions: { contents: write }
+env: { GH_TOKEN: '${{ github.token }}', TAG: 'listen-yomi-${{ github.run_id }}' }
+jobs:
+  yomi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm i --no-save --no-package-lock puppeteer-core
+      - run: for v in marine kai; do VOICE_ID=$v node scripts/yomi-zen.mjs; done
+      - run: gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --title "耳で聞く講座の読み ${{ github.run_id }}" --notes "マリン・カイの読みの確かめ用" out/*
