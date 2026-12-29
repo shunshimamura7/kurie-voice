@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import puppeteer from 'puppeteer-core';
 const SITE = process.env.SITE || 'https://kurie-nova.kurie88nova-bitcoin.workers.dev', V = process.env.VOICE_ID;
 const text = JSON.parse(fs.readFileSync('listen/text.json', 'utf8'));
+const SUB = Object.entries(JSON.parse(fs.readFileSync('listen/zen-sub.json', 'utf8'))), say = (s) => SUB.reduce((x, [a, b]) => x.replaceAll(a, b), s); // 読み間違える所は、書き方を変えて渡す
 fs.mkdirSync('out', { recursive: true });
 const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], protocolTimeout: 1200000 });
 const p = await b.newPage();
@@ -20,7 +21,7 @@ for (const c of text) for (const [i, s] of c.segs.entries()) {
     const base = window.KN_VOICES.zenDict || [], dict = base.filter((d) => !add.some((a) => a.surface === d.surface)).concat(add), o = [];
     for (const x of window.Z.split(s, window.Z.max(1))) { const a = await window.T.analyze(x, dict); o.push({ x, norm: a.norm, t: a.g2pText, ph: a.phones || a.g2p.phones, unknown: a.unknown }); }
     return o;
-  }, s, c.add);
+  }, say(s), c.add);
   out.push(...r.map((x) => ({ no: c.no, seg: i, ...x })));
 }
 fs.writeFileSync(`out/yomi-${V}.json`, JSON.stringify(out));

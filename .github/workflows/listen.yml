@@ -4,7 +4,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: [claude/project-thread-3e1akc]
-    paths: ['listen/**', 'scripts/listen*', '.github/workflows/listen.yml']
+    paths: ['listen/run.json']
 permissions: { contents: write }
 env: { GH_TOKEN: '${{ github.token }}', TAG: 'listen-voices-${{ github.run_id }}' }
 jobs:
@@ -14,8 +14,8 @@ jobs:
     outputs: { nee: '${{ steps.r.outputs.nee }}', zen: '${{ steps.r.outputs.zen }}' }
     steps:
       - uses: actions/checkout@v4
-      - id: r  # 作る物は listen/run.json（nee＝姉さんで作る章・zen＝マリンとカイも作るか）
-        run: jq -r '"nee=\(.nee|tojson)\nzen=\(.zen)"' listen/run.json >> "$GITHUB_OUTPUT"
+      - id: r  # 作る物は listen/run.json（nee＝姉さんで作る章・zen＝マリン・カイ・キッカで作る章。["2,3","4,6"] のように分けて並べる）
+        run: jq -r '"nee=\(.nee|tojson)\nzen=\(.zen|tojson)"' listen/run.json >> "$GITHUB_OUTPUT"
       - run: gh release create "$TAG" -R "$GITHUB_REPOSITORY" --prerelease --title "耳で聞く講座の声 ${{ github.run_id }}" --notes "サイトの /listen/ で使う音声。音声合成：ZEN-TTS（https://zenryokukikai.com）・Irodori-TTS"
   nee:
     needs: rel
@@ -36,10 +36,10 @@ jobs:
       - run: gh release upload "$TAG" out/* --clobber
   zen:
     needs: rel
-    if: needs.rel.outputs.zen == 'true'
+    if: needs.rel.outputs.zen != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    strategy: { fail-fast: false, matrix: { v: [marine, kai], chs: ['1,2,3,4,5', '6,7,8,9,10', '11,12,13,14'] } }
+    strategy: { fail-fast: false, matrix: { v: [marine, kai, kikka], chs: '${{ fromJSON(needs.rel.outputs.zen) }}' } }
     env: { VOICE_ID: '${{ matrix.v }}', CHS: '${{ matrix.chs }}' }
     steps:
       - uses: actions/checkout@v4

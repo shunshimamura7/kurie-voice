@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import puppeteer from 'puppeteer-core';
 const SITE = process.env.SITE || 'https://kurie-nova.kurie88nova-bitcoin.workers.dev', V = process.env.VOICE_ID, CHS = process.env.CHS.split(',').map(Number);
 const text = JSON.parse(fs.readFileSync('listen/text.json', 'utf8'));
+const SUB = Object.entries(JSON.parse(fs.readFileSync('listen/zen-sub.json', 'utf8'))), say = (s) => SUB.reduce((x, [a, b]) => x.replaceAll(a, b), s); // 読み間違える所は、書き方を変えて渡す（scripts/yomi-zen.mjs で確かめる。12/29）
 fs.mkdirSync('out', { recursive: true });
 const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], protocolTimeout: 3600000 });
 const p = await b.newPage();
@@ -25,7 +26,7 @@ for (const no of CHS) {
       const n = ps.reduce((a, x) => a + x.length, 0), o = new Int16Array(n); let k = 0; for (const q of ps) for (const v of q) o[k++] = Math.round(Math.max(-1, Math.min(1, v)) * 32767);
       const u = new Uint8Array(o.buffer); let bin = ''; for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode.apply(null, u.subarray(i, i + 32768));
       return { sr, b: btoa(bin) };
-    }, s, c.add);
+    }, say(s), c.add);
     if (sr && r.sr !== sr) throw new Error('sampleRate'); sr = r.sr;
     const q = Buffer.from(r.b, 'base64'), sil = Buffer.alloc(Math.round(sr * 0.7) * 2);
     if (q.length / 2 / sr < s.length * 0.06) throw new Error(`短すぎる ${no} ${s}`);
