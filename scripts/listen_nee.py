@@ -19,7 +19,7 @@ FIX = {
  '直近二十日': '直近にじゅうにち', '〇・〇一パーセント': 'れいてんれいいちパーセント', '〇・一パーセント': 'れいてんいちパーセント', '〇・三パーセント': 'れいてんさんパーセント',
  '三・一二五ビットコイン': 'さんてんいちにいごビットコイン', '零点四': 'れいてんよん', '零点六': 'れいてんろく', '零点二': 'れいてんに', '一八八番': 'いちはちはち番',
  '一九七八年': '1978年', '二〇二四年': '2024年', '二〇二八年': '2028年', '二〇二二年': '2022年', 'オルタナティブ・ミー': 'オルタナティブミー', '向かい風': 'むかいかぜ',
- 'もう一歩': 'もういっぽ', '日足': 'ひあし', '週足': 'しゅうあし', '拮抗': 'きっこう', 'すぐに売り買い': 'すぐに、うりかい', '含み益': 'ふくみえき', '含み損': 'ふくみぞん', '板': 'いた', '人の頭': 'ひとの頭', '人の心': 'ひとの心', '人の気持ち': 'ひとの気持ち', '人の注文': 'ひとの注文',
+ 'もう一歩': 'もういっぽ', '日足': 'ひあし', '週足': 'しゅうあし', '拮抗': 'きっこう', 'すぐに売り買い': 'すぐに、売り買い', '含み益': 'ふくみえき', '含み損': 'ふくみぞん', '板': 'いた', '人の頭': 'ひとの頭', '人の心': 'ひとの心', '人の気持ち': 'ひとの気持ち', '人の注文': 'ひとの注文',
 }
 PAT = re.compile('|'.join(re.escape(k) for k in sorted(FIX, key=len, reverse=True)))
 def say_text(s):
@@ -35,6 +35,10 @@ def norm(h):
   h = re.sub(r'(?<=[\u3040-\u9fff\d]) (?=[\u3040-\u9fff\d])', '', h)
   for a, b in HEARD: h = re.sub(a, b, h)
   return h
+# 数の比べでは見のがす、意味の変わる聞き違い（売り買いを→理解を など）。元の文にこの言葉があれば、聞き取りにも同じ数だけ要る（12/29）
+MUST = [('売り買い', r'売り買い|売買|うりかい'), ('読まれ', '読まれ'), ('持っている人', '持っている'), ('向かいにく', '向かいにく'), ('指数移動平均', r'指数.?移動平均')]
+def must(src, h):
+  h = re.sub(r'\s', '', h); return all(len(re.findall(b, h)) >= src.count(a) for a, b in MUST)
 def chunks(s):
   out = []
   for x in re.findall(r'[^。]+。?', s):
@@ -58,18 +62,20 @@ def put(a):
 for i, s in enumerate(ch['segs']):
   segs.append(round(t, 2)); cs = chunks(s)
   for j, c in enumerate(cs):
-    txt = say_text(c); want = kana(txt); best = None
-    for seed in (1, 2, 3, 4, 5):
+    base = say_text(c); best = None
+    for seed in range(1, 11):
+      txt = base if seed <= 5 else base.replace('、売り買い', '、うりかい')  # 5回で合わなければ、書き方も変える
+      want = kana(txt)
       subprocess.run(['irodori-cpu', 'say', MODEL, '--voice', VOICE, '--precision', PREC, '--seed', str(seed), '--text', txt, '-o', '/tmp/a.wav'], check=True, stdout=subprocess.DEVNULL)
       subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-i', '/tmp/a.wav', '-ac', '1', '-ar', str(SR), '/tmp/b.wav'], check=True)
       a = trim(sf.read('/tmp/b.wav', dtype='float32')[0]); h = hear('/tmp/b.wav'); r = difflib.SequenceMatcher(None, want, kana(norm(h)), autojunk=False).ratio()
       cps = len(want) / (len(a) / SR)
-      ok = r >= .97 and 4.5 <= cps <= 12
-      if best is None or (ok, r) > (best[4], best[0]): best = (r, a, h, seed, ok, cps)
-      if ok: break
-    r, a, h, seed, ok, cps = best
-    log.append({'seg': i, 'src': c, 'say': txt, 'heard': h, 'r': round(r, 3), 'seed': seed, 'cps': round(cps, 1), 'at': round(t, 2), 'dur': round(len(a) / SR, 2)})
-    print(f"{i}-{j} r={r:.3f} seed={seed} cps={cps:.1f} {len(a)/SR:.1f}s | {txt} | {h}", flush=True)
+      m = must(c, h); ok = m and r >= .97 and 4.5 <= cps <= 12
+      if best is None or (ok, m, r) > (best[4], best[6], best[0]): best = (r, a, h, seed, ok, cps, m, txt)
+      if ok or (m and seed >= 5): break
+    r, a, h, seed, ok, cps, m, txt = best
+    log.append({'seg': i, 'src': c, 'say': txt, 'heard': h, 'r': round(r, 3), 'must': m, 'seed': seed, 'cps': round(cps, 1), 'at': round(t, 2), 'dur': round(len(a) / SR, 2)})
+    print(f"{i}-{j} must={m} r={r:.3f} seed={seed} cps={cps:.1f} {len(a)/SR:.1f}s | {txt} | {h}", flush=True)
     put(a)
     if j + 1 < len(cs): put(np.zeros(int(SR * .4), 'float32'))
   put(np.zeros(int(SR * .7), 'float32'))
