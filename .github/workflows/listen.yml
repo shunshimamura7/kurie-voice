@@ -3,7 +3,7 @@ name: listen
 on:
   workflow_dispatch: {}
   push:
-    branches: [claude/project-thread-3e1akc]
+    branches: [claude/project-thread-3e1akc, claude/project-thread-dgdtf0]
     paths: ['listen/run.json']
 permissions: { contents: write }
 env: { GH_TOKEN: '${{ github.token }}', TAG: 'listen-voices-${{ github.run_id }}' }
